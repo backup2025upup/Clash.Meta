@@ -119,6 +119,9 @@ func (p *Pool) get(host string) netip.Addr {
 }
 
 func (p *Pool) FlushFakeIP() error {
+	p.mux.Lock()
+	defer p.mux.Unlock()
+
 	err := p.store.FlushFakeIP()
 	if err == nil {
 		p.cycle = false
@@ -127,11 +130,16 @@ func (p *Pool) FlushFakeIP() error {
 	return err
 }
 
+// The cursor is copied under mux so that allocations never wait on the disk write.
 func (p *Pool) StoreState() {
+	p.mux.Lock()
+	offset, cycle := p.offset, p.cycle
+	p.mux.Unlock()
+
 	if s, ok := p.store.(*cachefileStore); ok {
-		s.PutByHost(offsetKey, p.offset)
-		if p.cycle {
-			s.PutByHost(cycleKey, p.offset)
+		s.PutByHost(offsetKey, offset)
+		if cycle {
+			s.PutByHost(cycleKey, offset)
 		}
 	}
 }

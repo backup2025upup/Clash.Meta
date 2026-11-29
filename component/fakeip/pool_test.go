@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -307,4 +308,60 @@ func TestPool_FlushMemoryCache(t *testing.T) {
 	assert.Equal(t, bar, baz)
 	assert.NotEqual(t, bar, next)
 	assert.Equal(t, baz, nero)
+}
+
+func TestPool_StoreStateWhileAllocating(t *testing.T) {
+	options := Options{IPNet: netip.MustParsePrefix("192.168.0.1/24"), Size: 10}
+	pool, tempfile, err := createCachefileStore(options)
+	assert.Nil(t, err)
+	defer os.Remove(tempfile)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			pool.Lookup(fmt.Sprintf("host%d.com", i))
+		}
+	}()
+	for i := 0; i < 5; i++ {
+		pool.StoreState()
+	}
+	<-done
+	pool.StoreState()
+
+	restored, err := New(options)
+	assert.Nil(t, err)
+	restored.store = pool.store
+	restored.restoreState()
+	assert.Equal(t, pool.offset, restored.offset)
+	assert.Equal(t, pool.offset.Next(), restored.Lookup("next.com"))
+}
+
+func TestPool_FlushWhileAllocatingAndStoring(t *testing.T) {
+	options := Options{IPNet: netip.MustParsePrefix("192.168.0.1/24"), Size: 10}
+	pool, tempfile, err := createCachefileStore(options)
+	assert.Nil(t, err)
+	defer os.Remove(tempfile)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			pool.Lookup(fmt.Sprintf("host%d.com", i))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 5; i++ {
+			pool.StoreState()
+		}
+	}()
+	for i := 0; i < 3; i++ {
+		assert.Nil(t, pool.FlushFakeIP())
+	}
+	wg.Wait()
+
+	assert.Nil(t, pool.FlushFakeIP())
+	assert.Equal(t, pool.first, pool.Lookup("after-flush.com"))
 }
