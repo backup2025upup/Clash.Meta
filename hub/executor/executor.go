@@ -343,7 +343,7 @@ func loadProvider[T P.Provider](providers map[string]T) {
 	}
 
 	wg := sync.WaitGroup{}
-	ch := make(chan struct{}, concurrentCount)
+	ch := providerLoadSlots()
 	for _, pv := range providers {
 		pv := pv
 		wg.Add(1)
