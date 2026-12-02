@@ -79,11 +79,16 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.AddrPort, options ...Option) (net.PacketConn, error) {
 	opt := applyOptions(options...)
 
+	translator, network, rAddrPort := translatePacketListen(network, rAddrPort)
 	lc, address, err := listenConfig(network, address, rAddrPort, opt)
 	if err != nil {
 		return nil, err
 	}
-	return lc.ListenPacket(ctx, network, address)
+	conn, err := lc.ListenPacket(ctx, network, address)
+	if err != nil || translator == nil {
+		return conn, err
+	}
+	return wrapTranslating(conn, translator), nil
 }
 
 // Listen creates a TCP listener with the same socket policy as ListenPacket.
@@ -156,6 +161,8 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
 		return netDialer.DialContext(ctx, network, address)
 	}
 
+	dialled := address
+	network, destination, address = translateDestination(network, destination, port, address)
 	dialer := netDialer.(*net.Dialer)
 	keepalive.SetNetDialer(dialer)
 	mptcp.SetNetDialer(dialer, opt.mpTcp)
@@ -194,7 +201,11 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
 		}
 	}
 
-	return dialer.DialContext(ctx, network, address)
+	conn, err := dialer.DialContext(ctx, network, address)
+	if err != nil || address == dialled {
+		return conn, err
+	}
+	return reportDialledAddress(conn, dialled), nil
 }
 
 func ICMPControl(destination netip.Addr) func(network, address string, conn syscall.RawConn) error {

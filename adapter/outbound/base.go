@@ -233,6 +233,7 @@ func (c *conn) RemoteDestination() string {
 	if remoteAddr := c.RemoteAddr(); remoteAddr != nil {
 		m := C.Metadata{}
 		if err := m.SetRemoteAddr(remoteAddr); err == nil {
+			m.DstIP = dialer.RestoredAddr(m.DstIP)
 			if m.Valid() {
 				return m.String()
 			}
@@ -354,7 +355,7 @@ func (c *packetConn) AddRef(ref any) {
 func NewPacketConn(pc net.PacketConn, a ProxyAdapter) C.PacketConn {
 	epc := N.NewEnhancePacketConn(pc)
 	switch pc.(type) {
-	case syscall.Conn: // exclusion system conn like *net.UDPConn
+	case syscall.Conn, *dialer.TranslatingPacketConn: // exclusion system conn like *net.UDPConn
 		break
 	case ipstackConn: // exclusion *mipstack.UDPConn
 		break
